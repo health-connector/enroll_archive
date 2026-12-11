@@ -570,7 +570,16 @@ RSpec.describe Employers::CensusEmployeesController, dbclean: :after_each do
   end
 
   describe "GET delink" do
-    let(:census_employee) { double(id: "test", :delink_employee_role => "test", employee_role: nil, benefit_group_assignments: [benefit_group_assignment], save: true) }
+    let(:census_employee) do
+      double(
+        id: "test",
+        delink_employee_role: "test",
+        employee_role: nil,
+        benefit_group_assignments: [benefit_group_assignment],
+        save: true,
+        benefit_sponsors_employer_profile_id: employer_profile.id
+      )
+    end
     let(:benefit_group_assignment) { double(hbx_enrollment: hbx_enrollment, delink_coverage: true, save: true) }
     let(:hbx_enrollment) { double(destroy: true) }
 
