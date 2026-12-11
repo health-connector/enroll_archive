@@ -244,7 +244,7 @@ class Employers::CensusEmployeesController < ApplicationController
 
     if params[:ids]
       begin
-        census_employees = CensusEmployee.find(params[:ids])
+        census_employees = CensusEmployee.by_benefit_sponsor_employer_profile_id(@employer_profile.id).find(params[:ids])
         census_employees.each do |census_employee|
           census_employee.update_attributes(:expected_selection=>params[:expected_selection].downcase)
         end
@@ -310,9 +310,24 @@ class Employers::CensusEmployeesController < ApplicationController
     @benefit_sponsorship = @employer_profile.parent.active_benefit_sponsorship
   end
 
+  # Actions authorize only the employer in the URL, so an employee of any other employer is answered
+  # exactly like an id that does not exist, which keeps the response from revealing that the id is real.
   def find_census_employee
     id = params[:id] || params[:census_employee_id]
     @census_employee = CensusEmployee.find(id)
+    census_employee_not_found unless @census_employee.benefit_sponsors_employer_profile_id == @employer_profile.id
+  rescue Mongoid::Errors::DocumentNotFound
+    census_employee_not_found
+  end
+
+  def census_employee_not_found
+    respond_to do |format|
+      format.html do
+        flash[:error] = "The employee could not be found on this employer's roster."
+        redirect_to benefit_sponsors.profiles_employers_employer_profile_path(@employer_profile, tab: 'employees')
+      end
+      format.any { head :not_found }
+    end
   end
 
   def build_census_employee
