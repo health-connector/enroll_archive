@@ -162,6 +162,23 @@ RSpec.describe Employers::CensusEmployeesController, type: :controller, dbclean:
     it_behaves_like 'refuses an employee from another employer'
   end
 
+  describe 'a user with no access to the employer in the URL' do
+    let(:outsider_person) { FactoryBot.create(:person) }
+    let(:outsider_user) { FactoryBot.create(:user, person: outsider_person) }
+    let(:access_denied_message) { 'Access not allowed for benefit_sponsors/employer_profile_policy.show?, (Pundit policy)' }
+
+    before { sign_in outsider_user }
+
+    it "gets the same refusal whether or not the employee belongs to that employer" do
+      [own_employee.id, other_employee.id, BSON::ObjectId.new].each do |id|
+        get :show, params: { employer_profile_id: employer_profile.id, id: id }
+
+        expect(response).to redirect_to(root_path)
+        expect(flash[:error]).to eq(access_denied_message)
+      end
+    end
+  end
+
   describe 'a script request for an employee from another employer' do
     it 'returns 404 with no body and leaves the employee untouched' do
       expect do

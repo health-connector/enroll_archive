@@ -312,7 +312,9 @@ class Employers::CensusEmployeesController < ApplicationController
 
   # Actions authorize only the employer in the URL, so an employee of any other employer is answered
   # exactly like an id that does not exist, which keeps the response from revealing that the id is real.
+  # The employer is authorized first so that a user without access to it cannot learn which ids belong to it.
   def find_census_employee
+    authorize @employer_profile
     id = params[:id] || params[:census_employee_id]
     @census_employee = CensusEmployee.find(id)
     census_employee_not_found unless @census_employee.benefit_sponsors_employer_profile_id == @employer_profile.id
