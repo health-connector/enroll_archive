@@ -6,16 +6,16 @@ module BenefitSponsors
 
       layout "two_column"
 
+      before_action :authorize_package_employer!
+
       # before_action :find_benefit_application, :find_employer
 
       def new
         @sponsored_benefit_form = BenefitSponsors::Forms::SponsoredBenefitForm.for_new_benefit(params.permit(:kind, :benefit_sponsorship_id, :benefit_application_id, :benefit_package_id))
-        # TODO: - add pundit policy
       end
 
       def create
         @sponsored_benefit_form = BenefitSponsors::Forms::SponsoredBenefitForm.for_create(identifier_params.merge(sponsored_benefits_params))
-        # TODO: - add pundit policy
 
         if @sponsored_benefit_form.save
           flash[:notice] = "Benefit Package successfully created."
@@ -33,12 +33,10 @@ module BenefitSponsors
 
       def edit
         @sponsored_benefit_form = BenefitSponsors::Forms::SponsoredBenefitForm.for_edit(params.permit(:kind, :benefit_sponsorship_id, :benefit_application_id, :benefit_package_id, :id))
-        # TODO: - add pundit policy
       end
 
       def update
         @sponsored_benefit_form = BenefitSponsors::Forms::SponsoredBenefitForm.for_update(identifier_params.merge(sponsored_benefits_params))
-        # TODO: - add pundit policy
         if @sponsored_benefit_form.update
           flash[:notice] = "Benefit Package successfully updated."
           if params["estimated_employee_costs"] == "true"
@@ -77,6 +75,21 @@ module BenefitSponsors
       end
 
       private
+
+      # Every action works on one benefit package (the :benefit_package_id in the route), and the
+      # service loads and saves that same package, so this checks the employer that owns it.
+      def authorize_package_employer!
+        employer_profile = employer_for_package(params[:benefit_package_id])
+        raise Pundit::NotAuthorizedError, "employer not found" if employer_profile.blank?
+
+        authorize employer_profile, :updateable?
+      end
+
+      def employer_for_package(package_id)
+        return nil if package_id.blank?
+
+        BenefitSponsors::BenefitPackages::BenefitPackage.find(package_id)&.sponsor_profile
+      end
 
       def error_messages(object)
         object.errors.full_messages.inject(""){|memo, error| "#{memo}<li>#{error}</li>"}.html_safe

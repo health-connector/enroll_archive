@@ -34,7 +34,8 @@ module BenefitSponsors
     let!(:benefit_sponsorship_id) { benefit_sponsorship.id.to_s }
 
     let(:form_class)  { BenefitSponsors::Forms::BenefitPackageForm }
-    let(:person) { FactoryBot.create(:person) }
+    let(:employer_staff_role) { FactoryBot.build(:benefit_sponsor_employer_staff_role, aasm_state: 'is_active', benefit_sponsor_employer_profile_id: employer_profile.id) }
+    let(:person) { FactoryBot.create(:person, employer_staff_roles: [employer_staff_role]) }
     let!(:user) { FactoryBot.create :user, person: person}
     let!(:employer_attestation)     { BenefitSponsors::Documents::EmployerAttestation.new(aasm_state: "approved") }
 
@@ -367,6 +368,39 @@ module BenefitSponsors
           sign_in_and_do_update
           expect(flash[:error]).to match(/Reference plan can't be blank/)
         end
+      end
+    end
+
+    describe "when the signed-in user is staff of a different employer" do
+      let(:other_organization) { FactoryBot.create(:benefit_sponsors_organizations_general_organization, :with_aca_shop_cca_employer_profile, site: site) }
+      let(:other_staff_role) { FactoryBot.build(:benefit_sponsor_employer_staff_role, aasm_state: 'is_active', benefit_sponsor_employer_profile_id: other_organization.employer_profile.id) }
+      let(:other_person) { FactoryBot.create(:person, employer_staff_roles: [other_staff_role]) }
+      let(:other_user) { FactoryBot.create(:user, person: other_person) }
+
+      before { sign_in other_user }
+
+      it "refuses to update the benefit package and leaves it unchanged" do
+        sponsored_benefits_params["0"].merge!(id: benefit_package.sponsored_benefits[0].id.to_s)
+        original_title = benefit_package.title
+        post :update, params: { :benefit_sponsorship_id => benefit_sponsorship_id, :benefit_application_id => benefit_application_id, :id => benefit_package.id.to_s,
+                                :benefit_package => benefit_package_params.merge(:title => "changed by another employer") }
+        expect(flash[:error]).to match(/Access not allowed for updateable\?/)
+        expect(BenefitSponsors::BenefitPackages::BenefitPackage.find(benefit_package.id).title).to eq original_title
+      end
+
+      it "refuses to show estimated employee costs" do
+        get :estimated_employee_cost_details, params: { :benefit_sponsorship_id => benefit_sponsorship_id, :benefit_application_id => benefit_application_id, :id => benefit_package.id.to_s, :kind => "health" }
+        expect(flash[:error]).to match(/Access not allowed for estimate_cost\?/)
+      end
+
+      it "refuses employee cost calculations with 403" do
+        get :calculate_employee_cost_details, params: { :benefit_sponsorship_id => benefit_sponsorship_id, :benefit_application_id => benefit_application_id, :benefit_package => benefit_package_params }, format: :json
+        expect(response).to have_http_status(:forbidden)
+      end
+
+      it "refuses the reference product summary" do
+        get :reference_product_summary, params: { :reference_plan_id => product.id, :benefit_application_id => benefit_application_id, :benefit_sponsorship_id => benefit_sponsorship_id }
+        expect(flash[:error]).to match(/Access not allowed for updateable\?/)
       end
     end
   end

@@ -20,7 +20,8 @@ module BenefitSponsors
 
     let(:admin_person) {FactoryBot.create(:person)}
     let(:admin_user) {FactoryBot.create(:user, :person => admin_person)}
-    let(:hbx_staff_role) {FactoryBot.create(:hbx_staff_role, person: admin_user.person)}
+    let(:admin_permission) { FactoryBot.create(:permission, :hbx_staff) }
+    let(:hbx_staff_role) {FactoryBot.create(:hbx_staff_role, person: admin_user.person, permission_id: admin_permission.id)}
 
 
     describe "GET show / DELETE destroy" do
@@ -100,6 +101,7 @@ module BenefitSponsors
           welcome_subject = "Welcome to #{Settings.site.short_name}"
           welcome_body = "#{Settings.site.short_name} is the #{Settings.aca.state_name}'s on-line marketplace to shop, compare, and select health insurance that meets your health needs and budgets."
           @broker_inbox.messages.create(subject: welcome_subject, body: welcome_body)
+          hbx_staff_role
           sign_in admin_user
         end
 
@@ -125,6 +127,31 @@ module BenefitSponsors
           it "should get a notice" do
             expect(flash[:notice]).to match /Successfully deleted inbox message./
           end
+        end
+      end
+
+      context "for broker agency profile - signed-in user who is not the broker or an admin" do
+        let(:other_user) { FactoryBot.create(:user, person: FactoryBot.create(:person)) }
+
+        before do
+          broker_person.broker_role.update_attributes!(benefit_sponsors_broker_agency_profile_id: broker_organization.broker_agency_profile.id)
+          @broker_inbox = broker_person.build_inbox
+          @broker_inbox.save!
+          @broker_inbox.messages.create(subject: "Broker only", body: "Broker only")
+          sign_in other_user
+        end
+
+        it "refuses to show the message" do
+          get :show, params: { id: broker_person.id, message_id: @broker_inbox.messages.first.id }
+          expect(flash[:error]).to eq('Access not allowed for show_inbox_message?, (Pundit policy)')
+          expect(response).not_to render_template("show")
+        end
+
+        it "refuses to delete the message and leaves it in the inbox" do
+          message_id = @broker_inbox.messages.first.id
+          delete :destroy, params: { id: broker_person.id, message_id: message_id }, format: :js
+          expect(flash[:error]).to eq('Access not allowed for destroy_inbox_message?, (Pundit policy)')
+          expect(broker_person.reload.inbox.messages.map(&:id)).to include(message_id)
         end
       end
     end

@@ -139,8 +139,8 @@ module BenefitSponsors
           expect(response).not_to have_http_status(:success)
         end
 
-        it "should redirect to the user's signup" do
-          expect(response.location.include?('users/sign_up')).to be_truthy
+        it "should redirect to the sign in page" do
+          expect(response.location.include?('users/sign_in')).to be_truthy
         end
       end
 

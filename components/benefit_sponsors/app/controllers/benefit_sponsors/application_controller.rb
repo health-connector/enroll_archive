@@ -1,6 +1,7 @@
 module BenefitSponsors
   class ApplicationController < ActionController::Base
     protect_from_forgery with: :exception
+    before_action :authenticate_user!
     before_action :set_last_portal_visited
     include Pundit::Authorization
     include ::L10nHelper
@@ -123,7 +124,7 @@ module BenefitSponsors
       policy_name = exception.policy.class.to_s.underscore
       flash[:error] = "Access not allowed for #{exception.query}, (Pundit policy)" unless broker_agency_profile?
       respond_to do |format|
-        format.json { render nothing: true, status: :forbidden }
+        format.json { head :forbidden }
         format.html do
           safe_url = url_from(session[:custom_url])
           if safe_url
@@ -132,7 +133,7 @@ module BenefitSponsors
             redirect_back(fallback_location: main_app.root_path, allow_other_host: false)
           end
         end
-        format.js   { render nothing: true, status: :forbidden }
+        format.js   { head :forbidden }
       end
     end
 

@@ -4,8 +4,10 @@ RSpec.describe BenefitSponsors::SponsoredBenefits::SponsoredBenefitsController, 
 
   routes { BenefitSponsors::Engine.routes }
 
-  let(:person) { FactoryBot.create(:person) }
+  let(:employer_staff_role) { FactoryBot.build(:benefit_sponsor_employer_staff_role, aasm_state: 'is_active', benefit_sponsor_employer_profile_id: benefit_sponsor.employer_profile.id) }
+  let(:person) { FactoryBot.create(:person, employer_staff_roles: [employer_staff_role]) }
   let(:user) { FactoryBot.create(:user, :person => person)}
+  let(:unauthorized_user) { FactoryBot.create(:user, person: FactoryBot.create(:person)) }
   let(:site)                  { build(:benefit_sponsors_site, :with_benefit_market, :as_hbx_profile, :cca) }
   let(:benefit_sponsor)        { FactoryBot.create(:benefit_sponsors_organizations_general_organization, :with_aca_shop_cca_employer_profile_initial_application, site: site) }
   let(:benefit_sponsorship)    { benefit_sponsor.active_benefit_sponsorship }
@@ -82,11 +84,18 @@ RSpec.describe BenefitSponsors::SponsoredBenefits::SponsoredBenefitsController, 
     end
 
     context "when a user not having valid permissions signed in" do
-
-      it "should not render new template" do
+      before :each do
+        sign_in unauthorized_user
+        get :new, params: { benefit_package_id: benefit_package.id, benefit_application_id: benefit_application.id, benefit_sponsorship_id: benefit_sponsorship.id, kind: sponsored_benefit_kind }
       end
 
-      it "should redirect to xxxxx " do
+      it "should not render new template" do
+        expect(response).not_to render_template("new")
+      end
+
+      it "should redirect with an access error" do
+        expect(response).to have_http_status(:redirect)
+        expect(flash[:error]).to match(/Access not allowed for updateable\?/)
       end
     end
   end
@@ -122,8 +131,15 @@ RSpec.describe BenefitSponsors::SponsoredBenefits::SponsoredBenefitsController, 
     end
 
     context "when a user not having valid permissions signed in" do
+      before :each do
+        sign_in unauthorized_user
+        post :create, params: { benefit_package_id: benefit_package.id, benefit_application_id: benefit_application.id, benefit_sponsorship_id: benefit_sponsorship.id, sponsored_benefits: sponsored_benefits_params }
+      end
 
-      it "should redirect to xxxxx " do
+      it "should redirect with an access error and not create the benefit" do
+        expect(response).to have_http_status(:redirect)
+        expect(flash[:error]).to match(/Access not allowed for updateable\?/)
+        expect(flash[:notice]).to be_nil
       end
     end
   end
@@ -224,6 +240,16 @@ RSpec.describe BenefitSponsors::SponsoredBenefits::SponsoredBenefitsController, 
 
     it "should get an notice" do
       expect(flash[:notice]).to match /Dental Benefit Package successfully deleted/
+    end
+  end
+
+  describe "when a user who is not staff of this employer signs in", dbclean: :after_each do
+    before { sign_in unauthorized_user }
+
+    it "refuses to delete the sponsored benefit and leaves it in place" do
+      delete :destroy, params: { kind: sponsored_benefit_kind, benefit_application_id: benefit_application.id, benefit_package_id: benefit_package.id, benefit_sponsorship_id: benefit_sponsorship.id, id: sponsored_benefits_id }
+      expect(flash[:error]).to match(/Access not allowed for updateable\?/)
+      expect(BenefitSponsors::BenefitPackages::BenefitPackage.find(benefit_package.id).sponsored_benefits.map(&:id)).to include(sponsored_benefits_id)
     end
   end
 end
