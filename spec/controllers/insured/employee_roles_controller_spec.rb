@@ -11,8 +11,10 @@ RSpec.describe Insured::EmployeeRolesController, :dbclean => :after_each do
     let(:census_employee) { double(:hired_on => "whatever") }
     let(:employer_profile) { double(id: "23827831278") }
     let(:effective_date) { double }
-    let(:person_id) { BSON::ObjectId.new }
-    let(:employee_role) { double(:id => employee_role_id, :employer_profile => employer_profile, employer_profile_id: employer_profile.id, :benefit_group => benefit_group, :census_employee => census_employee) }
+    let(:person_id) { person.id }
+    let(:employee_role) do
+      double(:id => employee_role_id, :person => person, :employer_profile => employer_profile, employer_profile_id: employer_profile.id, :benefit_group => benefit_group, :census_employee => census_employee)
+    end
     let(:person) { FactoryBot.create(:person) }
     let(:user) {FactoryBot.create(:user)}
     let(:role_form) { Forms::EmployeeRole.new(person, employee_role)}
@@ -77,6 +79,35 @@ RSpec.describe Insured::EmployeeRolesController, :dbclean => :after_each do
         put :update, params: { :person => person_parameters, :id => person_id }
         expect(response).to have_http_status(:success)
         expect(response).to render_template(:edit)
+      end
+    end
+
+    describe "when the URL names a different person than the authorized employee role" do
+      let(:save_result) { true }
+      let(:other_person) { FactoryBot.create(:person, first_name: "Original") }
+
+      before do
+        allow(Person).to receive(:find).and_call_original
+        allow(Forms::EmployeeRole).to receive(:new).and_call_original
+      end
+
+      it "does not change the other person and sends the user back to employee search" do
+        put :update, params: { person: person_parameters, id: other_person.id }
+
+        expect(other_person.reload.first_name).to eq "Original"
+        expect(response).to redirect_to(search_insured_employee_index_path)
+      end
+    end
+
+    describe "given a user_id in the request" do
+      let(:save_result) { true }
+
+      it "does not pass user_id to the update" do
+        expect(role_form).to receive(:update_attributes) do |attributes|
+          expect(attributes.to_h).not_to have_key("user_id")
+          true
+        end
+        put :update, params: { person: person_parameters.merge(user_id: BSON::ObjectId.new.to_s), id: person_id }
       end
     end
 
@@ -216,11 +247,16 @@ RSpec.describe Insured::EmployeeRolesController, :dbclean => :after_each do
     let(:effective_date) { double }
     let(:employment_relationship) do
       instance_double("Forms::EmploymentRelationship", {
-                        :census_employee => census_employee
+                        :census_employee => census_employee,
+                        :census_employee_id => "matched-census-employee"
                       })
     end
     let(:employment_relationship_properties) { { :skllkjasdfjksd => "a3r123rvf" } }
     let(:user) { double(:idp_verified? => true, person: person) }
+
+    before do
+      session[:matched_census_employee_ids] = ["matched-census-employee"]
+    end
 
     context "can construct_employee_role" do
       before :each do
@@ -272,6 +308,29 @@ RSpec.describe Insured::EmployeeRolesController, :dbclean => :after_each do
         expect(flash[:alert]).to match(/You can not enroll as another employee/)
       end
     end
+
+    context "refusing a census employee the user did not match" do
+      before :each do
+        allow(Forms::EmploymentRelationship).to receive(:new).and_return(employment_relationship)
+        request.env["HTTP_REFERER"] = "/"
+        sign_in(user)
+      end
+
+      it "refuses a census employee the user did not match" do
+        session[:matched_census_employee_ids] = ["another-census-employee"]
+        expect(Factories::EnrollmentFactory).not_to receive(:construct_employee_role)
+        post :create, params: {employment_relationship: employment_relationship_properties}
+        expect(flash[:alert]).to match(/You can not enroll as another employee/)
+      end
+
+      it "refuses when nothing was matched in this session" do
+        session.delete(:matched_census_employee_ids)
+        expect(Factories::EnrollmentFactory).not_to receive(:construct_employee_role)
+        post :create, params: {employment_relationship: employment_relationship_properties}
+        expect(flash[:alert]).to match(/You can not enroll as another employee/)
+      end
+
+    end
   end
 
   describe "POST match" do
@@ -320,6 +379,20 @@ RSpec.describe Insured::EmployeeRolesController, :dbclean => :after_each do
 
     context "given valid parameters" do
       let(:validation_result) { true }
+
+      context "with a found employee" do
+        let(:found_census_employees) { [census_employee] }
+
+        before do
+          allow(Forms::EmployeeCandidate).to receive(:new).and_return(mock_employee_candidate)
+          allow(census_employee).to receive(:id).and_return("found-census-employee")
+        end
+
+        it "remembers the matched census employees for create" do
+          post :match, params: { person: person_parameters }
+          expect(session[:matched_census_employee_ids]).to eq ["found-census-employee"]
+        end
+      end
 
       context "but with no found employee" do
         let(:found_census_employees) { [] }

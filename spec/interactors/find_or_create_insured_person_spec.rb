@@ -86,4 +86,23 @@ describe FindOrCreateInsuredPerson, :dbclean => :after_each do
       expect(result.is_new).to be_falsey
     end
   end
+
+  context "given a person who already belongs to another login" do
+    let(:owner) { FactoryBot.create(:user) }
+    let(:other_user) { FactoryBot.create(:user) }
+    let!(:existing_person) { FactoryBot.create(:person, first_name: first_name, last_name: last_name, dob: dob, ssn: ssn, user: owner) }
+    let(:context_arguments) do
+      { :first_name => first_name,
+        :last_name => last_name,
+        :dob => dob,
+        :ssn => ssn,
+        :user => other_user,
+        :role_type => "employee" }
+    end
+
+    it "keeps the person linked to their own login" do
+      result
+      expect(existing_person.reload.user_id).to eq owner.id
+    end
+  end
 end
