@@ -10,7 +10,7 @@ module BenefitSponsors
         def initialize(user, record)
           super
           @service = BenefitSponsors::Services::NewProfileRegistrationService.new(
-            profile_id: record.organization.profile.id,
+            profile_id: record.profile_id.presence || record.organization.profile.id,
             profile_type: record.profile_type
           )
         end
@@ -37,7 +37,9 @@ module BenefitSponsors
         end
 
         def update?
+          return false if user&.person.blank?
           return true if can_update?
+          return broker_agency_admin? if is_broker_profile?
           return true unless (role = user&.person && user.person.hbx_staff_role)
           return role.permission.modify_employer if is_employer_profile?
 
@@ -46,6 +48,11 @@ module BenefitSponsors
 
         def admin?
           user.has_hbx_staff_role?
+        end
+
+        def broker_agency_admin?
+          permission = user.person.hbx_staff_role&.permission
+          permission.present? && permission.modify_admin_tabs.present?
         end
 
         def can_edit?

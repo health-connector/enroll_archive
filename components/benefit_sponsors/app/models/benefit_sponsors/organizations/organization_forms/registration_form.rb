@@ -78,8 +78,19 @@ module BenefitSponsors
       end
 
       def persist!
+        clear_existing_record_references
         return false unless valid?
         service({profile_type: profile_type}).store!(self)
+      end
+
+      # A new registration always creates new records: it never points at an existing
+      # profile, and only keeps a staff person that belongs to the signed-in user.
+      def clear_existing_record_references
+        self.profile_id = nil
+        own_person_id = current_user_id.present? ? ::User.where(id: current_user_id).first&.person_id.to_s : ""
+        staff_roles.each do |staff_role|
+          staff_role.person_id = nil if staff_role.person_id.to_s != own_person_id
+        end
       end
 
       def update!

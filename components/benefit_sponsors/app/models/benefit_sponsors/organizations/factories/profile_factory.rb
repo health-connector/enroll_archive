@@ -23,21 +23,25 @@ module BenefitSponsors
 
         def self.update!(factory_obj, attributes)
           organization = factory_obj.get_organization
-          organization.assign_attributes(sanitize_organization_params_for_update(attributes[:organization]))
+          organization.assign_attributes(sanitize_organization_params_for_update(attributes[:organization], factory_obj.profile_id))
           organization.update_benefit_sponsorship(organization.employer_profile) if (is_employer_profile? && address_changed?(organization.employer_profile))
-          factory_obj.update_representative(attributes[:staff_roles_attributes][0], attributes[:contact_information]) if attributes[:staff_roles_attributes].present?
-          updated = if organization.valid?
-            organization.save!
+          if organization.valid?
+            representative_updated = attributes[:staff_roles_attributes].blank? || factory_obj.update_representative(attributes[:staff_roles_attributes][0], attributes[:contact_information])
+            organization.save! if representative_updated
           else
             factory_obj.errors.add(:organization, organization.errors.full_messages)
-            false
           end
-          return factory_obj
+          factory_obj
         end
 
         def update_representative(attributes, contact_information)
           if is_broker_profile?
-            person = Person.find(attributes[:person_id])
+            person = broker_representative(attributes[:person_id])
+            if person.blank?
+              errors.add(:staff_role, "could not be found for this broker agency")
+              return false
+            end
+
             person.update_attributes!(attributes.slice(:first_name, :last_name, :dob))
             person.emails.find_or_initialize_by({kind: "home"}).update_attributes(address: attributes[:email])
 
@@ -46,6 +50,17 @@ module BenefitSponsors
               person.emails.find_or_initialize_by({kind: "work"}).update_attributes(address: contact_information.work_email)
             end
           end
+          true
+        end
+
+        # Only a person who holds a broker role in the profile being edited can be updated.
+        def broker_representative(person_id)
+          return if person_id.blank? || !BSON::ObjectId.legal?(person_id.to_s)
+
+          Person.where(
+            :"broker_role.benefit_sponsors_broker_agency_profile_id" => BSON::ObjectId.from_string(profile_id.to_s),
+            :_id => BSON::ObjectId.from_string(person_id.to_s)
+          ).first
         end
 
         def self.persist!(factory_obj, attributes)
@@ -280,8 +295,10 @@ module BenefitSponsors
           attrs.present? ? attrs[0] : attrs
         end
 
-        def self.sanitize_organization_params_for_update(attrs={})
+        def self.sanitize_organization_params_for_update(attrs = {}, profile_id = nil)
           attrs[:profiles_attributes][0].except!(:referred_by, :referred_reason)
+          # The profile being edited is the one in the url, never one named in the form.
+          attrs[:profiles_attributes][0][:id] = profile_id.to_s if profile_id.present?
           attrs
         end
 
@@ -295,12 +312,8 @@ module BenefitSponsors
 
           if matched_people.count == 1
             mp = matched_people.first
-            if is_employer_profile? && mp.user.present?
-              if mp.user.id.to_s != current_user.id
-                errors.add(:staff_role, "a person matching the provided personal information has already been claimed by another user.  Please contact HBX.")
-                return false
-              end
-            end
+            return false if matched_person_unavailable?(mp)
+
             self.person = mp
           else
             self.person = build_person
@@ -308,6 +321,25 @@ module BenefitSponsors
 
           add_person_contact_info
           person.save!
+        end
+
+        # A registration attaches to an existing person only when that person already
+        # belongs to the signed-in user, and never replaces an existing broker role.
+        def matched_person_unavailable?(matched_person)
+          if belongs_to_current_user?(matched_person)
+            return false if is_employer_profile? || matched_person.broker_role.blank?
+
+            errors.add(:staff_role, "a broker role already exists for the provided personal information.  Please contact HBX.")
+          elsif matched_person.user_id.present?
+            errors.add(:staff_role, "a person matching the provided personal information has already been claimed by another user.  Please contact HBX.")
+          else
+            errors.add(:staff_role, "a person matching the provided personal information already exists.  Please contact HBX.")
+          end
+          true
+        end
+
+        def belongs_to_current_user?(matched_person)
+          current_user.present? && matched_person.user_id.present? && matched_person.user_id == current_user.id
         end
 
         def organization_validity_failed?(org)

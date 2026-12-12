@@ -330,6 +330,122 @@ module BenefitSponsors
           end
         end
 
+        context "when a broker registration names an existing profile and person" do
+          let(:existing_agency) { FactoryBot.create(:benefit_sponsors_organizations_general_organization, :with_broker_agency_profile, site: site) }
+          let(:existing_person) { FactoryBot.create(:person, first_name: "Existing", last_name: "Person", dob: Date.new(1970, 1, 1)) }
+          let!(:existing_user) { FactoryBot.create(:user, person: existing_person) }
+
+          before do
+            site.benefit_markets.first.save!
+            @original_legal_name = existing_agency.legal_name
+            @original_fein = existing_agency.fein
+            params = broker_agency_params.deep_dup
+            params[:staff_roles_attributes][0][:person_id] = existing_person.id.to_s
+            post :create, params: { id: existing_agency.broker_agency_profile.id.to_s, agency: params }
+          end
+
+          it "leaves the existing organization unchanged" do
+            existing_agency.reload
+            expect(existing_agency.legal_name).to eq @original_legal_name
+            expect(existing_agency.fein).to eq @original_fein
+            expect(existing_agency.profiles.count).to eq 1
+          end
+
+          it "leaves the existing person unchanged" do
+            existing_person.reload
+            expect([existing_person.first_name, existing_person.last_name, existing_person.dob]).to eq ["Existing", "Person", Date.new(1970, 1, 1)]
+            expect(existing_person.emails.map(&:address)).not_to include("t@t.com")
+            expect(existing_person.broker_role).to be_nil
+          end
+
+          it "creates a new broker agency and a new person" do
+            new_agency = BenefitSponsors::Organizations::Organization.where(fein: "237864678").first
+            expect(new_agency).to be_present
+            expect(new_agency.id).not_to eq existing_agency.id
+            new_person = Person.where(first_name: "weuryit", last_name: "uyiwetr").first
+            expect(new_person.broker_role.benefit_sponsors_broker_agency_profile_id).to eq new_agency.broker_agency_profile.id
+            expect(response.location).to include("new?profile_type=broker_agency")
+          end
+        end
+
+        context "when a broker registration matches an existing person by name and date of birth" do
+          let(:other_agency) { FactoryBot.create(:benefit_sponsors_organizations_general_organization, :with_broker_agency_profile, site: site) }
+          let(:matched_person) { FactoryBot.create(:person, first_name: "weuryit", last_name: "uyiwetr", dob: Date.new(1990, 11, 11)) }
+
+          before do
+            site.benefit_markets.first.save!
+            matched_person.broker_role = ::BrokerRole.new(provider_kind: "broker", npn: "11112222", benefit_sponsors_broker_agency_profile_id: other_agency.broker_agency_profile.id)
+            matched_person.save!
+          end
+
+          shared_examples_for "does not take over the matched person" do
+            before { post :create, params: { agency: broker_agency_params } }
+
+            it "keeps the matched person's broker role" do
+              broker_role = matched_person.reload.broker_role
+              expect(broker_role.npn).to eq "11112222"
+              expect(broker_role.benefit_sponsors_broker_agency_profile_id).to eq other_agency.broker_agency_profile.id
+            end
+
+            it "does not add the registrant's contact details to the matched person" do
+              expect(matched_person.reload.emails.map(&:address)).not_to include("t@t.com")
+            end
+
+            it "does not create the agency and shows the form again" do
+              expect(BenefitSponsors::Organizations::Organization.where(fein: "237864678").count).to eq 0
+              expect(response).to render_template :new
+            end
+          end
+
+          context "and the person belongs to another user" do
+            let!(:matched_user) { FactoryBot.create(:user, person: matched_person) }
+
+            it_behaves_like "does not take over the matched person"
+          end
+
+          context "and the person has no user account" do
+            it_behaves_like "does not take over the matched person"
+          end
+        end
+
+        context "when an employer registration names another person" do
+          let(:other_person) { FactoryBot.create(:person, first_name: "Other", last_name: "Person", dob: Date.new(1970, 1, 1)) }
+
+          before do
+            site.benefit_markets.first.save!
+            sign_in user
+            params = benefit_sponsor_params.deep_dup
+            params[:staff_roles_attributes] = { 0 => { person_id: other_person.id.to_s } }
+            post :create, params: { agency: params }
+          end
+
+          it "does not attach the registration to that person" do
+            other_person.reload
+            expect(other_person.user_id).to be_nil
+            expect(other_person.employer_staff_roles).to be_empty
+            expect(BenefitSponsors::Organizations::Organization.where(fein: "237864678").count).to eq 0
+          end
+        end
+
+        context "when an employer registration uses the signed-in user's own person" do
+          let(:own_person) { FactoryBot.create(:person, first_name: "Own", last_name: "Person", dob: Date.new(1980, 2, 2)) }
+          let(:own_user) { FactoryBot.create(:user, person: own_person) }
+
+          before do
+            site.benefit_markets.first.save!
+            sign_in own_user
+            params = benefit_sponsor_params.deep_dup
+            params[:staff_roles_attributes] = { 0 => { person_id: own_person.id.to_s } }
+            post :create, params: { agency: params }
+          end
+
+          it "creates the employer with the user's own person as staff" do
+            new_employer = BenefitSponsors::Organizations::Organization.where(fein: "237864678").first
+            expect(new_employer).to be_present
+            expect(own_person.reload.employer_staff_roles.map(&:benefit_sponsor_employer_profile_id)).to include(new_employer.employer_profile.id)
+            expect(response.location).to include("tab=home")
+          end
+        end
       end
     end
 
@@ -396,6 +512,12 @@ module BenefitSponsors
         let(:benefit_sponsor) { FactoryBot.create(:benefit_sponsors_organizations_general_organization, :with_aca_shop_cca_employer_profile, site: site) }
         let(:broker_agency)   { FactoryBot.create(:benefit_sponsors_organizations_general_organization, :with_broker_agency_profile, site: site) }
 
+        def make_person_primary_broker
+          person.broker_role = ::BrokerRole.new(provider_kind: "broker", npn: "99887766", benefit_sponsors_broker_agency_profile_id: broker_agency.broker_agency_profile.id)
+          person.save!
+          broker_agency.broker_agency_profile.update_attributes!(primary_broker_role_id: person.broker_role.id)
+        end
+
         let(:benefit_sponsor_params) do
           {
             :id => benefit_sponsor.profiles.first.id,
@@ -424,6 +546,7 @@ module BenefitSponsors
           staff_roles_attributes[0].merge!({
                                              person_id: person.id
                                            })
+          make_person_primary_broker if profile_type == "broker_agency"
         end
 
         shared_examples_for "store profile for update" do |profile_type|
@@ -528,6 +651,75 @@ module BenefitSponsors
             person.reload
             expect(person.work_email.address).to eq("new.work@example.com")
             expect(person.work_phone.full_phone_number).to eq("6175551234")
+          end
+        end
+
+        context "when a broker edits another agency's profile" do
+          let(:other_agency) { FactoryBot.create(:benefit_sponsors_organizations_general_organization, :with_broker_agency_profile, site: site) }
+
+          before do
+            make_person_primary_broker
+            sign_in update_user
+            @original_legal_name = other_agency.legal_name
+            params = broker_agency_params.deep_dup
+            params[:id] = other_agency.broker_agency_profile.id.to_s
+            params[:organization][:profile_attributes][:id] = other_agency.broker_agency_profile.id.to_s
+            put :update, params: { agency: params, id: params[:id] }
+          end
+
+          it "does not update the other agency" do
+            expect(other_agency.reload.legal_name).to eq @original_legal_name
+            expect(response).to have_http_status(:redirect)
+            expect(flash[:notice]).to be_nil
+          end
+        end
+
+        context "when a broker edits their agency with another person's id" do
+          let(:other_person) { FactoryBot.create(:person, first_name: "Other", last_name: "Person", dob: Date.new(1970, 1, 1)) }
+
+          before do
+            sanitize_attributes("broker_agency")
+            sign_in update_user
+            params = broker_agency_params.deep_dup
+            params[:staff_roles_attributes][0][:person_id] = other_person.id.to_s
+            put :update, params: { agency: params, id: params[:id] }
+          end
+
+          it "does not update the other person" do
+            other_person.reload
+            expect([other_person.first_name, other_person.last_name, other_person.dob]).to eq ["Other", "Person", Date.new(1970, 1, 1)]
+            expect(other_person.emails.map(&:address)).not_to include("t@t.com")
+            expect(flash[:error]).to match(/Broker Agency information not saved/)
+          end
+        end
+
+        context "when an admin edits a broker agency profile" do
+          let(:admin_person) { FactoryBot.create(:person) }
+          let(:admin_user) { FactoryBot.create(:user, :with_hbx_staff_role, person: admin_person) }
+
+          before do
+            FactoryBot.create(:hbx_staff_role, person: admin_person, permission_id: permission.id)
+            sanitize_attributes("broker_agency")
+            sign_in admin_user
+            put :update, params: { agency: broker_agency_params, id: broker_agency_params[:id] }
+          end
+
+          context "with permission to modify admin tabs" do
+            let(:permission) { FactoryBot.create(:permission, :hbx_staff) }
+
+            it "updates the agency" do
+              expect(broker_agency.reload.legal_name).to eq "uweyrtuo"
+              expect(flash[:notice]).to eq "Broker Agency Profile successfully Updated."
+            end
+          end
+
+          context "without permission to modify admin tabs" do
+            let(:permission) { FactoryBot.create(:permission, :hbx_read_only) }
+
+            it "does not update the agency" do
+              expect(broker_agency.reload.legal_name).not_to eq "uweyrtuo"
+              expect(flash[:notice]).to be_nil
+            end
           end
         end
       end
