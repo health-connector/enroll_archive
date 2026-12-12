@@ -59,7 +59,7 @@ class Insured::EmployeeRolesController < ApplicationController
 
   def create
     @employment_relationship = Forms::EmploymentRelationship.new(employment_relationship_params)
-    return refuse_employee_role_creation if census_employee_not_matched_by_user? || matched_person_linked_to_another_user?
+    return refuse_employee_role_creation if census_employee_not_matched_by_user?
 
     @employee_role, @family = Factories::EnrollmentFactory.construct_employee_role(actual_user, @employment_relationship.census_employee, @employment_relationship)
 
@@ -84,10 +84,8 @@ class Insured::EmployeeRolesController < ApplicationController
         end
       end
     else
-      respond_to do |format|
-        log("Refs #19220 We have an SSN collision for the employee belonging to employer #{@employment_relationship.census_employee.employer_profile.parent.legal_name}", :severity=>'error')
-        format.html { redirect_back(fallback_location: :back, alert: "You can not enroll as another employee. Please reach out to customer service for assistance")}
-      end
+      log("Refs #19220 We have an SSN collision for the employee belonging to employer #{@employment_relationship.census_employee.employer_profile.parent.legal_name}", :severity => 'error')
+      refuse_employee_role_creation
     end
   end
 
@@ -222,20 +220,6 @@ class Insured::EmployeeRolesController < ApplicationController
   def census_employee_not_matched_by_user?
     matched_ids = Array(session[:matched_census_employee_ids]).map(&:to_s)
     matched_ids.exclude?(@employment_relationship.census_employee_id.to_s)
-  end
-
-  # Registration links the matched person to actual_user; refuse when that person
-  # already belongs to a different login instead of moving it.
-  def matched_person_linked_to_another_user?
-    return false if actual_user.blank?
-
-    census_employee = @employment_relationship.census_employee
-    people = Person.match_by_id_info(ssn: census_employee.ssn, dob: census_employee.dob,
-                                     last_name: @employment_relationship.last_name, first_name: @employment_relationship.first_name)
-    return false if people.count != 1
-
-    linked_user_id = people.first.user_id
-    linked_user_id.present? && linked_user_id != actual_user.id
   end
 
   def refuse_employee_role_creation

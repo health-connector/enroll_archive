@@ -242,23 +242,20 @@ RSpec.describe Insured::EmployeeRolesController, :dbclean => :after_each do
     let(:family) { double }
     let(:benefit_group) { instance_double("BenefitGroup") }
     let(:employer_profile) { double }
-    let(:census_employee) { instance_double("CensusEmployee", :hired_on => hired_on, :is_linked? => true, :ssn => "123456789", :dob => Date.new(1980, 1, 1)) }
+    let(:census_employee) { instance_double("CensusEmployee", :hired_on => hired_on, :is_linked? => true) }
     let(:employee_role) { instance_double("EmployeeRole", :benefit_group => benefit_group, :new_census_employee => census_employee, :person => person, :id => "212342345") }
     let(:effective_date) { double }
     let(:employment_relationship) do
       instance_double("Forms::EmploymentRelationship", {
                         :census_employee => census_employee,
-                        :census_employee_id => "matched-census-employee",
-                        :first_name => "Ann",
-                        :last_name => "Lee"
+                        :census_employee_id => "matched-census-employee"
                       })
     end
     let(:employment_relationship_properties) { { :skllkjasdfjksd => "a3r123rvf" } }
-    let(:user) { double(:idp_verified? => true, person: person, id: "signed-in-user") }
+    let(:user) { double(:idp_verified? => true, person: person) }
 
     before do
       session[:matched_census_employee_ids] = ["matched-census-employee"]
-      allow(Person).to receive(:match_by_id_info).and_return([])
     end
 
     context "can construct_employee_role" do
@@ -312,7 +309,7 @@ RSpec.describe Insured::EmployeeRolesController, :dbclean => :after_each do
       end
     end
 
-    context "refusing a census employee or person the user may not take" do
+    context "refusing a census employee the user did not match" do
       before :each do
         allow(Forms::EmploymentRelationship).to receive(:new).and_return(employment_relationship)
         request.env["HTTP_REFERER"] = "/"
@@ -333,19 +330,6 @@ RSpec.describe Insured::EmployeeRolesController, :dbclean => :after_each do
         expect(flash[:alert]).to match(/You can not enroll as another employee/)
       end
 
-      it "allows a matched person who already belongs to this user" do
-        allow(Person).to receive(:match_by_id_info).and_return([instance_double("Person", user_id: "signed-in-user")])
-        expect(Factories::EnrollmentFactory).to receive(:construct_employee_role).and_return([nil, nil])
-        allow(employment_relationship).to receive_message_chain(:census_employee, :employer_profile, :parent, :legal_name).and_return("legal_name")
-        post :create, params: {employment_relationship: employment_relationship_properties}
-      end
-
-      it "refuses when the matched person already belongs to another login" do
-        allow(Person).to receive(:match_by_id_info).and_return([instance_double("Person", user_id: "another-user")])
-        expect(Factories::EnrollmentFactory).not_to receive(:construct_employee_role)
-        post :create, params: {employment_relationship: employment_relationship_properties}
-        expect(flash[:alert]).to match(/You can not enroll as another employee/)
-      end
     end
   end
 
