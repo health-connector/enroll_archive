@@ -299,5 +299,44 @@ module BenefitSponsors
         end
       end
     end
+
+    describe "#persist!" do
+      let(:other_person) { FactoryBot.create(:person) }
+      let(:own_person) { FactoryBot.create(:person) }
+      let(:own_user) { FactoryBot.create(:user, person: own_person) }
+      let(:service) { double("NewProfileRegistrationService") }
+      let(:existing_profile_id) { BSON::ObjectId.new.to_s }
+
+      def stored_form(current_user_id, person_id)
+        form = subject.new(
+          profile_type: "broker_agency",
+          profile_id: existing_profile_id,
+          current_user_id: current_user_id,
+          staff_roles_attributes: { "0" => { person_id: person_id } }
+        )
+        allow(form).to receive(:valid?).and_return(true)
+        allow(BenefitSponsors::Services::NewProfileRegistrationService).to receive(:new).and_return(service)
+        stored = nil
+        allow(service).to receive(:store!) { |f| stored = f }
+        form.persist!
+        stored
+      end
+
+      it "never stores a new registration against an existing profile" do
+        expect(stored_form(nil, nil).profile_id).to be_nil
+      end
+
+      it "drops a person that does not belong to the signed-in user" do
+        expect(stored_form(own_user.id.to_s, other_person.id.to_s).staff_roles.first.person_id).to be_nil
+      end
+
+      it "drops a person when no one is signed in" do
+        expect(stored_form(nil, other_person.id.to_s).staff_roles.first.person_id).to be_nil
+      end
+
+      it "keeps the signed-in user's own person" do
+        expect(stored_form(own_user.id.to_s, own_person.id.to_s).staff_roles.first.person_id).to eq own_person.id.to_s
+      end
+    end
   end
 end
