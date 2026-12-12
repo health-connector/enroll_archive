@@ -1,6 +1,7 @@
 module BenefitSponsors
   class ApplicationController < ActionController::Base
     protect_from_forgery with: :exception
+    before_action :require_login
     before_action :set_last_portal_visited
     include Pundit::Authorization
     include ::L10nHelper
@@ -22,6 +23,19 @@ module BenefitSponsors
     end
 
     protected
+
+    # Same as the main app's require_login: remember the requested page so sign-in
+    # returns to it, then send the visitor to sign-in (or sign-up, per site setting).
+    def require_login
+      return if current_user.present?
+
+      session[:portal] = url_for(params.permit(:_, :controller, :action, :format)) if request.format.html?
+      if Settings.site.use_default_devise_path
+        redirect_to main_app.new_user_session_path
+      else
+        redirect_to main_app.new_user_registration_path
+      end
+    end
 
     def set_current_person(required: true)
       if current_user.try(:person).try(:agent?) && session[:person_id].present?
@@ -123,7 +137,7 @@ module BenefitSponsors
       policy_name = exception.policy.class.to_s.underscore
       flash[:error] = "Access not allowed for #{exception.query}, (Pundit policy)" unless broker_agency_profile?
       respond_to do |format|
-        format.json { render nothing: true, status: :forbidden }
+        format.json { head :forbidden }
         format.html do
           safe_url = url_from(session[:custom_url])
           if safe_url
@@ -132,7 +146,7 @@ module BenefitSponsors
             redirect_back(fallback_location: main_app.root_path, allow_other_host: false)
           end
         end
-        format.js   { render nothing: true, status: :forbidden }
+        format.js   { head :forbidden }
       end
     end
 

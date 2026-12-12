@@ -47,6 +47,7 @@ module BenefitSponsors
 
       def update
         @benefit_package_form = BenefitSponsors::Forms::BenefitPackageForm.for_update(benefit_package_params.merge({:id => params.require(:id)}))
+        authorize @benefit_package_form, :updateable?
         if @benefit_package_form.update
           flash[:notice] = "Benefit Package successfully updated."
           # TODO: get redirection url from service
@@ -71,11 +72,13 @@ module BenefitSponsors
       end
 
       def calculate_employer_contributions
+        authorize_employer!(employer_for_application(benefit_package_params[:benefit_application_id]), :updateable?)
         @employer_contributions = BenefitSponsors::Forms::BenefitPackageForm.for_calculating_employer_contributions(benefit_package_params)
         render json: @employer_contributions
       end
 
       def calculate_employee_cost_details
+        authorize_employer!(employer_for_application(benefit_package_params[:benefit_application_id]), :updateable?)
         @employee_cost_details = BenefitSponsors::Forms::BenefitPackageForm.for_calculating_employee_cost_details(benefit_package_params)
         render json: @employee_cost_details.to_json
       end
@@ -83,6 +86,7 @@ module BenefitSponsors
       def estimated_employee_cost_details
         application_id = BSON::ObjectId.from_string(params[:benefit_application_id])
         @benefit_sponsorship = ::BenefitSponsors::BenefitSponsorships::BenefitSponsorship.where(:"benefit_applications._id" => application_id).first
+        authorize_employer!(@benefit_sponsorship&.profile, :estimate_cost?)
         @benefit_application = @benefit_sponsorship.benefit_applications.where(id: application_id).first
         @benefit_package = @benefit_application.benefit_packages.where(id: params[:id]).first
 
@@ -115,11 +119,26 @@ module BenefitSponsors
       end
 
       def reference_product_summary
+        authorize_employer!(employer_for_application(params[:benefit_application_id]), :updateable?)
         @product_summary = BenefitSponsors::Forms::BenefitPackageForm.for_reference_product_summary(reference_product_params, params[:details])
         render json: @product_summary
       end
 
       private
+
+      # Refuses the request unless the signed-in user may act for this employer
+      # (its own staff, its broker, or an admin with the matching permission).
+      def authorize_employer!(employer_profile, query)
+        raise Pundit::NotAuthorizedError, "employer not found" if employer_profile.blank?
+
+        authorize employer_profile, query
+      end
+
+      def employer_for_application(application_id)
+        return nil if application_id.blank?
+
+        BenefitSponsors::BenefitApplications::BenefitApplication.find(application_id)&.benefit_sponsorship&.profile
+      end
 
       def check_for_late_rates
         @benefit_package_form = BenefitSponsors::Forms::BenefitPackageForm.for_new(params.require(:benefit_application_id))

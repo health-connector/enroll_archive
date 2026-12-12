@@ -9,24 +9,27 @@ module BenefitSponsors
         @benefit_package_form = benefit_package_form
       end
 
+      # Allowed: the employer's own staff, the employer's broker, and admins who can modify employers.
+      # Everyone else is refused. The check runs against the employer that owns the benefit application,
+      # which is the application the package is loaded from and saved to.
       def updateable?
-        return false unless user.present?
-        return true if is_broker_for_employer?
-        return true unless role = user && user.person && user.person.hbx_staff_role
+        return false if user.blank? || user.person.blank?
 
-        role.permission.modify_employer
+        employer = employer_profile
+        return false if employer.blank?
+
+        BenefitSponsors::EmployerProfilePolicy.new(user, employer).updateable?
       end
 
-      def is_broker_for_employer?
-        broker_role = user.person.broker_role
-        return false unless broker_role
+      private
 
-        employer = benefit_package_form.service.employer_profile
-        return false unless employer
+      def employer_profile
+        application_id = benefit_package_form.benefit_application_id
+        return nil if application_id.blank?
 
-        employer.broker_agency_accounts.any? { |account| account.writing_agent_id == broker_role.id }
+        application = BenefitSponsors::BenefitApplications::BenefitApplication.find(application_id)
+        application&.benefit_sponsorship&.profile
       end
-
     end
   end
 end

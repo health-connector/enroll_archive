@@ -532,5 +532,19 @@ module BenefitSponsors
         end
       end
     end
+
+    describe "pages that stay open without login", dbclean: :after_each do
+      it "shows broker agency registration" do
+        get :new, params: { profile_type: "broker_agency" }
+        expect(response).to have_http_status(:success)
+        expect(response).to render_template("new")
+      end
+
+      it "returns counties for a zip code" do
+        post :counties_for_zip_code, params: { zip_code: "01001" }, format: :json
+        expect(response).to have_http_status(:success)
+        expect(JSON.parse(response.body)).to be_an(Array)
+      end
+    end
   end
 end

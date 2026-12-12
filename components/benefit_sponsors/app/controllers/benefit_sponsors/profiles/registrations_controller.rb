@@ -5,6 +5,8 @@ module BenefitSponsors
     class RegistrationsController < ::BenefitSponsors::ApplicationController
       include BenefitSponsors::Concerns::ProfileRegistration
 
+      skip_before_action :require_login, only: %i[new create counties_for_zip_code]
+
       rescue_from Pundit::NotAuthorizedError, with: :user_not_authorized
 
       layout 'two_column', :only => :edit

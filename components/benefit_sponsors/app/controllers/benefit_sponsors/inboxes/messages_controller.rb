@@ -23,10 +23,9 @@ module BenefitSponsors
       # @return [HTML, JS] The inbox message is displayed in HTML format.
       def show
         if is_broker?
-          ## TODO: Update pundit gem version to 2.0 or above, to call policy_class: BenefitSponsors::PersonPolicy.
-          BenefitSponsors::PersonPolicy.new(@current_user, @inbox_provider).show_inbox_message?
+          authorize @inbox_provider, :show_inbox_message?, policy_class: BenefitSponsors::PersonPolicy
         elsif @inbox_provider.instance_of?(Person)
-          BenefitSponsors::PersonPolicy.new(@current_user, @inbox_provider).can_read_inbox?
+          authorize @inbox_provider, :can_read_inbox?, policy_class: BenefitSponsors::PersonPolicy
         else
           authorize @inbox_provider, :can_read_inbox?
         end
@@ -50,9 +49,9 @@ module BenefitSponsors
       # @note The authorization checks are performed using the BenefitSponsors::PersonPolicy policy.
       def destroy
         if is_broker?
-          BenefitSponsors::PersonPolicy.new(@current_user, @inbox_provider).destroy_inbox_message?
+          authorize @inbox_provider, :destroy_inbox_message?, policy_class: BenefitSponsors::PersonPolicy
         elsif @inbox_provider.instance_of?(Person)
-          BenefitSponsors::PersonPolicy.new(@current_user, @inbox_provider).can_read_inbox?
+          authorize @inbox_provider, :can_read_inbox?, policy_class: BenefitSponsors::PersonPolicy
         else
           authorize @inbox_provider, :can_read_inbox?
         end
