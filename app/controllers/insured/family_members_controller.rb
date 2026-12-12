@@ -82,6 +82,9 @@ class Insured::FamilyMembersController < ApplicationController
 
   def create
     authorize @family, :create?
+    # the dependent is saved to the family named in the request, so that family is checked too
+    requested_family = Family.where(id: dependent_person_params[:family_id]).first
+    authorize requested_family, :create? if requested_family.present?
 
     @dependent = ::Forms::FamilyMember.new(dependent_person_params.to_h)
 

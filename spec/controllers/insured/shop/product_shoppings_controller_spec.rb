@@ -191,6 +191,24 @@ RSpec.describe Insured::ProductShoppingsController, type: :controller, dbclean: 
         expect(flash[:error]).to eq("Access not allowed for hbx_enrollment_policy.thankyou?, (Pundit policy)")
       end
     end
+
+    context "when the request also names another family's enrollment" do
+      let(:other_person) { FactoryBot.create(:person, :with_family, :with_employee_role) }
+      let(:other_enrollment) do
+        FactoryBot.create(:hbx_enrollment, household: other_person.primary_family.active_household, coverage_kind: "dental", aasm_state: "shopping")
+      end
+
+      before do
+        sign_in user
+      end
+
+      it "does not prepare checkout for another family's enrollment in the cart" do
+        expect(Organizers::PrepareForCheckout).not_to receive(:call)
+        params["cart"]["health"]["id"] = other_enrollment.id
+        get :thankyou, params: params
+        expect(flash[:error]).to eq("Access not allowed for hbx_enrollment_policy.thankyou?, (Pundit policy)")
+      end
+    end
   end
 
   describe "GET #checkout" do
@@ -235,6 +253,56 @@ RSpec.describe Insured::ProductShoppingsController, type: :controller, dbclean: 
         expect(flash[:error]).to eq("Access not allowed for hbx_enrollment_policy.checkout?, (Pundit policy)")
       end
     end
+
+    context "when the request also names another family's enrollment" do
+      let(:other_person) { FactoryBot.create(:person, :with_family, :with_employee_role) }
+      let(:other_enrollment) do
+        FactoryBot.create(:hbx_enrollment, household: other_person.primary_family.active_household, coverage_kind: "dental", aasm_state: "shopping")
+      end
+
+      before do
+        sign_in user
+      end
+
+      it "does not waive an enrollment from another family" do
+        expect(Organizers::Checkout).not_to receive(:call)
+        expect(Organizers::WaiveEnrollment).not_to receive(:call)
+        post :checkout, params: params.merge("waiver_context" => { "dental" => { "enrollment_id" => other_enrollment.id, "waiver_reason" => "I have coverage through Medicaid" } })
+        expect(other_enrollment.reload.aasm_state).to eq "shopping"
+        expect(flash[:error]).to eq("Access not allowed for hbx_enrollment_policy.checkout?, (Pundit policy)")
+      end
+
+      it "does not check out another family's enrollment" do
+        expect(Organizers::Checkout).not_to receive(:call)
+        params["dental"]["enrollment_id"] = other_enrollment.id
+        post :checkout, params: params
+        expect(flash[:error]).to eq("Access not allowed for hbx_enrollment_policy.checkout?, (Pundit policy)")
+      end
+    end
+
+    context "when waiver_context holds a plain value instead of an enrollment" do
+      it "ignores it and checks out" do
+        sign_in user
+        expect(Organizers::WaiveEnrollment).not_to receive(:call)
+        post :checkout, params: params.merge("waiver_context" => { "dental" => "not-an-enrollment" })
+        expect(response).to redirect_to receipt_insured_product_shoppings_path(assigns(:context))
+      end
+    end
+
+    context "when an admin checks out for the employee" do
+      let(:admin_person) { FactoryBot.create(:person, :with_hbx_staff_role) }
+      let(:admin_user) { FactoryBot.create(:user, :with_hbx_staff_role, person: admin_person) }
+      let(:permission) { FactoryBot.create(:permission, :super_admin) }
+
+      it "checks out both enrollments" do
+        admin_person.hbx_staff_role.update_attributes(permission_id: permission.id)
+        session[:person_id] = ee_person.id.to_s
+        sign_in admin_user
+        post :checkout, params: params
+        expect(response).to redirect_to receipt_insured_product_shoppings_path(assigns(:context))
+        expect(assigns(:context).keys).to include("health", "dental")
+      end
+    end
   end
 
   describe "GET #receipt" do
@@ -270,6 +338,23 @@ RSpec.describe Insured::ProductShoppingsController, type: :controller, dbclean: 
 
         get :receipt, params: params
         expect(response).to redirect_to(root_path)
+        expect(flash[:error]).to eq("Access not allowed for hbx_enrollment_policy.receipt?, (Pundit policy)")
+      end
+    end
+
+    context "when the request also names another family's enrollment" do
+      let(:other_person) { FactoryBot.create(:person, :with_family, :with_employee_role) }
+      let(:other_enrollment) do
+        FactoryBot.create(:hbx_enrollment, household: other_person.primary_family.active_household, coverage_kind: "dental", aasm_state: "shopping")
+      end
+
+      before do
+        sign_in user
+      end
+
+      it "does not show another family's waiver" do
+        get :receipt, params: params.merge("waiver_context" => { "dental" => { "waiver_enrollment" => other_enrollment.id } })
+        expect(assigns(:dental_waiver)).to be_nil
         expect(flash[:error]).to eq("Access not allowed for hbx_enrollment_policy.receipt?, (Pundit policy)")
       end
     end
@@ -434,6 +519,25 @@ RSpec.describe Insured::ProductShoppingsController, type: :controller, dbclean: 
         expect(flash[:error]).to eq("Access not allowed for hbx_enrollment_policy.waiver_checkout?, (Pundit policy)")
       end
     end
+
+    context "when the request also names another family's enrollment" do
+      let(:other_person) { FactoryBot.create(:person, :with_family, :with_employee_role) }
+      let(:other_enrollment) do
+        FactoryBot.create(:hbx_enrollment, household: other_person.primary_family.active_household, coverage_kind: "dental", aasm_state: "shopping")
+      end
+
+      before do
+        sign_in user
+      end
+
+      it "does not waive an enrollment from another family" do
+        expect(Organizers::WaiveEnrollment).not_to receive(:call)
+        params["health"]["enrollment_id"] = other_enrollment.id
+        post :waiver_checkout, params: params
+        expect(other_enrollment.reload.aasm_state).to eq "shopping"
+        expect(flash[:error]).to eq("Access not allowed for hbx_enrollment_policy.waiver_checkout?, (Pundit policy)")
+      end
+    end
   end
 
   describe "GET #waiver_receipt" do
@@ -464,6 +568,23 @@ RSpec.describe Insured::ProductShoppingsController, type: :controller, dbclean: 
 
         get :waiver_receipt, params: params
         expect(response).to redirect_to(root_path)
+        expect(flash[:error]).to eq("Access not allowed for hbx_enrollment_policy.waiver_receipt?, (Pundit policy)")
+      end
+    end
+
+    context "when the request also names another family's enrollment" do
+      let(:other_person) { FactoryBot.create(:person, :with_family, :with_employee_role) }
+      let(:other_enrollment) do
+        FactoryBot.create(:hbx_enrollment, household: other_person.primary_family.active_household, coverage_kind: "dental", aasm_state: "shopping")
+      end
+
+      before do
+        sign_in user
+      end
+
+      it "does not show another family's waiver next to the user's own" do
+        get :waiver_receipt, params: params.merge("dental" => { "waiver_enrollment" => other_enrollment.id })
+        expect(response).not_to have_http_status(:success)
         expect(flash[:error]).to eq("Access not allowed for hbx_enrollment_policy.waiver_receipt?, (Pundit policy)")
       end
     end

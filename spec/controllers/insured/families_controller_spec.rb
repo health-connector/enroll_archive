@@ -1140,4 +1140,22 @@ RSpec.describe Insured::FamiliesController, dbclean: :after_each do
       expect(assigns(:terminate)).to eq 'terminate'
     end
   end
+
+  describe "GET purchase with an enrollment from another family" do
+    let(:person) { FactoryBot.create(:person, :with_family, :with_employee_role) }
+    let(:user) { FactoryBot.create(:user, person: person) }
+    let(:other_family) { FactoryBot.create(:family, :with_primary_family_member) }
+    let(:other_enrollment) { FactoryBot.create(:hbx_enrollment, household: other_family.active_household) }
+
+    before do
+      sign_in(user)
+      get :purchase, params: { hbx_enrollment_id: other_enrollment.id }
+    end
+
+    it "checks the family that owns the enrollment and does not show it" do
+      expect(response).to redirect_to(root_path)
+      expect(flash[:error]).to eq("Access not allowed for family_policy.purchase?, (Pundit policy)")
+      expect(assigns(:plan)).to be_nil
+    end
+  end
 end

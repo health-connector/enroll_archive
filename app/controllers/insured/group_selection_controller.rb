@@ -3,6 +3,7 @@ class Insured::GroupSelectionController < ApplicationController
   include L10nHelper
 
   before_action :initialize_common_vars, only: [:new, :create, :terminate_selection, :terminate_confirm]
+  before_action :authorize_family_and_enrollment, only: [:new, :create, :terminate_selection]
   # before_action :set_vars_for_market, only: [:new]
   # before_action :is_under_open_enrollment, only: [:new]
 
@@ -143,6 +144,9 @@ class Insured::GroupSelectionController < ApplicationController
   def terminate
     term_date = Date.strptime(params.require(:term_date), "%Y-%m-%d")
     hbx_enrollment = HbxEnrollment.find(params.require(:hbx_enrollment_id))
+    enrollment_family = hbx_enrollment.family
+    refuse_family_access(hbx_enrollment, enrollment_family) if enrollment_family.blank?
+    authorize enrollment_family, :manage_family?
     if hbx_enrollment.may_terminate_coverage? && term_date >= TimeKeeper.date_of_record
       hbx_enrollment.termination_submitted_on = TimeKeeper.datetime_of_record
       hbx_enrollment.terminate_benefit(term_date)
@@ -214,6 +218,19 @@ class Insured::GroupSelectionController < ApplicationController
     end
   end
 
+  # The person, family and any enrollment come from the request, so check the user may act on
+  # that family, and that the enrollment belongs to it, before anything is built or changed.
+  def authorize_family_and_enrollment
+    authorize @family, :manage_family?
+    return if @hbx_enrollment.blank? || @hbx_enrollment.family&.id == @family.id
+
+    refuse_family_access(@hbx_enrollment, @family)
+  end
+
+  # Refuses the same way a failed manage_family? check does, for an enrollment that is not in the family being checked.
+  def refuse_family_access(hbx_enrollment, family)
+    raise Pundit::NotAuthorizedError.new(query: :manage_family?, record: hbx_enrollment, policy: FamilyPolicy.new(current_user, family))
+  end
 
   def initialize_common_vars
     @adapter = GroupSelectionPrevaricationAdapter.initialize_for_common_vars(params)
