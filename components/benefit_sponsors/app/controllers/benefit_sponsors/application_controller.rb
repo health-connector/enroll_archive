@@ -1,7 +1,7 @@
 module BenefitSponsors
   class ApplicationController < ActionController::Base
     protect_from_forgery with: :exception
-    before_action :authenticate_user!
+    before_action :require_login
     before_action :set_last_portal_visited
     include Pundit::Authorization
     include ::L10nHelper
@@ -23,6 +23,19 @@ module BenefitSponsors
     end
 
     protected
+
+    # Same as the main app's require_login: remember the requested page so sign-in
+    # returns to it, then send the visitor to sign-in (or sign-up, per site setting).
+    def require_login
+      return if current_user.present?
+
+      session[:portal] = url_for(params.permit(:_, :controller, :action, :format)) if request.format.html?
+      if Settings.site.use_default_devise_path
+        redirect_to main_app.new_user_session_path
+      else
+        redirect_to main_app.new_user_registration_path
+      end
+    end
 
     def set_current_person(required: true)
       if current_user.try(:person).try(:agent?) && session[:person_id].present?

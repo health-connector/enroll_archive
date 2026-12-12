@@ -156,6 +156,13 @@ module BenefitSponsors
       end
     end
 
+    context "nobody is signed in" do
+      it "sends the visitor to sign in" do
+        get :show, params: { id: broker_person.id, message_id: BSON::ObjectId.new }
+        expect(response).to redirect_to("/users/sign_in")
+      end
+    end
+
     context "logged in user has no authorization roles" do
       let(:person) { create(:person) }
       let(:fake_user) { FactoryBot.create(:user, :person => person) }

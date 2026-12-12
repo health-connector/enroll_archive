@@ -251,5 +251,27 @@ RSpec.describe BenefitSponsors::SponsoredBenefits::SponsoredBenefitsController, 
       expect(flash[:error]).to match(/Access not allowed for updateable\?/)
       expect(BenefitSponsors::BenefitPackages::BenefitPackage.find(benefit_package.id).sponsored_benefits.map(&:id)).to include(sponsored_benefits_id)
     end
+
+    it "refuses to open the edit page" do
+      get :edit, params: { id: sponsored_benefits_id, benefit_package_id: benefit_package.id, benefit_application_id: benefit_application.id, benefit_sponsorship_id: benefit_sponsorship.id, kind: sponsored_benefit_kind }
+      expect(response).not_to render_template("edit")
+      expect(flash[:error]).to match(/Access not allowed for updateable\?/)
+    end
+
+    it "refuses to update the sponsored benefit and leaves it unchanged" do
+      saved_benefit = -> { BenefitSponsors::BenefitPackages::BenefitPackage.find(benefit_package.id).sponsored_benefits.find(sponsored_benefits_id) }
+      before_update = saved_benefit.call.updated_at
+      put :update, params: { id: sponsored_benefits_id, benefit_package_id: benefit_package.id, benefit_application_id: benefit_application.id,
+                             benefit_sponsorship_id: benefit_sponsorship.id, kind: sponsored_benefit_kind, sponsored_benefits: sponsored_benefits_params }
+      expect(flash[:error]).to match(/Access not allowed for updateable\?/)
+      expect(saved_benefit.call.updated_at).to eq before_update
+    end
+  end
+
+  describe "when nobody is signed in", dbclean: :after_each do
+    it "sends the visitor to sign in" do
+      get :edit, params: { id: sponsored_benefits_id, benefit_package_id: benefit_package.id, benefit_application_id: benefit_application.id, benefit_sponsorship_id: benefit_sponsorship.id, kind: sponsored_benefit_kind }
+      expect(response).to redirect_to("/users/sign_in")
+    end
   end
 end

@@ -380,7 +380,7 @@ module BenefitSponsors
       before { sign_in other_user }
 
       it "refuses to update the benefit package and leaves it unchanged" do
-        sponsored_benefits_params["0"].merge!(id: benefit_package.sponsored_benefits[0].id.to_s)
+        sponsored_benefits_params["0"][:id] = benefit_package.sponsored_benefits[0].id.to_s
         original_title = benefit_package.title
         post :update, params: { :benefit_sponsorship_id => benefit_sponsorship_id, :benefit_application_id => benefit_application_id, :id => benefit_package.id.to_s,
                                 :benefit_package => benefit_package_params.merge(:title => "changed by another employer") }
@@ -401,6 +401,53 @@ module BenefitSponsors
       it "refuses the reference product summary" do
         get :reference_product_summary, params: { :reference_plan_id => product.id, :benefit_application_id => benefit_application_id, :benefit_sponsorship_id => benefit_sponsorship_id }
         expect(flash[:error]).to match(/Access not allowed for updateable\?/)
+      end
+    end
+
+    describe "when nobody is signed in" do
+      it "sends the visitor to sign in and remembers the page" do
+        get :estimated_employee_cost_details, params: { :benefit_sponsorship_id => benefit_sponsorship_id, :benefit_application_id => benefit_application_id, :id => benefit_package.id.to_s, :kind => "health" }
+        expect(response).to redirect_to("/users/sign_in")
+        expect(session[:portal]).to include("estimated_employee_cost_details")
+      end
+    end
+
+    describe "when the signed-in user is a broker" do
+      let(:broker_person) { FactoryBot.create(:person) }
+      let!(:broker_role) { FactoryBot.create(:broker_role, person: broker_person) }
+      let(:broker_user) { FactoryBot.create(:user, person: broker_person, roles: ["broker"]) }
+
+      before { sign_in broker_user }
+
+      context "who is not this employer's broker" do
+        it "refuses to show estimated employee costs" do
+          get :estimated_employee_cost_details, params: { :benefit_sponsorship_id => benefit_sponsorship_id, :benefit_application_id => benefit_application_id, :id => benefit_package.id.to_s, :kind => "health" }
+          expect(flash[:error]).to match(/Access not allowed for estimate_cost\?/)
+        end
+
+        it "refuses to update the benefit package" do
+          original_title = benefit_package.title
+          sponsored_benefits_params["0"][:id] = benefit_package.sponsored_benefits[0].id.to_s
+          post :update, params: { :benefit_sponsorship_id => benefit_sponsorship_id, :benefit_application_id => benefit_application_id, :id => benefit_package.id.to_s,
+                                  :benefit_package => benefit_package_params.merge(:title => "changed by another broker") }
+          expect(flash[:error]).to match(/Access not allowed for updateable\?/)
+          expect(BenefitSponsors::BenefitPackages::BenefitPackage.find(benefit_package.id).title).to eq original_title
+        end
+      end
+
+      context "who is this employer's writing agent" do
+        let(:broker_organization) { FactoryBot.build(:benefit_sponsors_organizations_general_organization, site: site) }
+        let(:broker_agency_profile) { FactoryBot.create(:benefit_sponsors_organizations_broker_agency_profile, organization: broker_organization, market_kind: 'shop', primary_broker_role: broker_role) }
+
+        before do
+          employer_profile.broker_agency_accounts << FactoryBot.build(:benefit_sponsors_accounts_broker_agency_account, broker_agency_profile: broker_agency_profile, writing_agent_id: broker_role.id, is_active: true)
+        end
+
+        it "shows estimated employee costs" do
+          get :estimated_employee_cost_details, params: { :benefit_sponsorship_id => benefit_sponsorship_id, :benefit_application_id => benefit_application_id, :id => benefit_package.id.to_s, :kind => "health" }
+          expect(flash[:error]).to be_nil
+          expect(response).to have_http_status(:success)
+        end
       end
     end
   end
