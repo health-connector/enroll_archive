@@ -40,6 +40,8 @@ class Insured::EmployeeRolesController < ApplicationController
         # Sends an external email to EE when the EE match fails
         UserMailer.send_employee_ineligibility_notice(current_user.email, full_name).deliver_now unless current_user.email.blank?
       else
+        # create only accepts the census employees this user matched here
+        session[:matched_census_employee_ids] = @found_census_employees.map { |census_employee| census_employee.id.to_s }
         @employment_relationships = Factories::EmploymentRelationshipFactory.build(@employee_candidate, @found_census_employees)
         respond_to do |format|
           format.html { render 'match' }
@@ -57,6 +59,8 @@ class Insured::EmployeeRolesController < ApplicationController
 
   def create
     @employment_relationship = Forms::EmploymentRelationship.new(employment_relationship_params)
+    return refuse_employee_role_creation if census_employee_not_matched_by_user? || matched_person_linked_to_another_user?
+
     @employee_role, @family = Factories::EnrollmentFactory.construct_employee_role(actual_user, @employment_relationship.census_employee, @employment_relationship)
 
     census_employees = if actual_user && actual_user.person.present?
@@ -101,9 +105,11 @@ class Insured::EmployeeRolesController < ApplicationController
 
   def update
     save_and_exit =  params['exit_after_method'] == 'true'
-    person = Person.find(params.require(:id))
+    # The person always comes from the employee role the before_action authorized.
+    person = @employee_role.person
+    return redirect_to_check_employee_role if person.blank? || person.id.to_s != params.require(:id).to_s
+
     object_params = params.require(:person).permit(*person_parameters_list)
-    @employee_role = person.employee_roles.detect { |emp_role| emp_role.id.to_s == object_params[:employee_role_id].to_s }
     @person = Forms::EmployeeRole.new(person, @employee_role)
     if @person.update_attributes(object_params)
       set_notice_preference(@person, @employee_role)
@@ -186,7 +192,6 @@ class Insured::EmployeeRolesController < ApplicationController
       :date_of_birth,
       :ssn,
       :gender,
-      :user_id,
       :no_ssn,
       :dob
     ]
@@ -213,6 +218,30 @@ class Insured::EmployeeRolesController < ApplicationController
   end
 
   private
+
+  def census_employee_not_matched_by_user?
+    matched_ids = Array(session[:matched_census_employee_ids]).map(&:to_s)
+    matched_ids.exclude?(@employment_relationship.census_employee_id.to_s)
+  end
+
+  # Registration links the matched person to actual_user; refuse when that person
+  # already belongs to a different login instead of moving it.
+  def matched_person_linked_to_another_user?
+    return false if actual_user.blank?
+
+    census_employee = @employment_relationship.census_employee
+    people = Person.match_by_id_info(ssn: census_employee.ssn, dob: census_employee.dob,
+                                     last_name: @employment_relationship.last_name, first_name: @employment_relationship.first_name)
+    return false if people.count != 1
+
+    linked_user_id = people.first.user_id
+    linked_user_id.present? && linked_user_id != actual_user.id
+  end
+
+  def refuse_employee_role_creation
+    redirect_back(fallback_location: search_insured_employee_index_path,
+                  alert: "You can not enroll as another employee. Please reach out to customer service for assistance")
+  end
 
   def check_employee_role_permissions_edit
     @employee_role = EmployeeRole.find(params.require(:id))
