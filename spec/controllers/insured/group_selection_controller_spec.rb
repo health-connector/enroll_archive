@@ -287,7 +287,7 @@ RSpec.describe Insured::GroupSelectionController, :type => :controller, dbclean:
 
   context "GET terminate_selection" do
     it "return http success and render" do
-      sign_in
+      sign_in user
       get :terminate_selection, params: {person_id: person.id}
       expect(response).to have_http_status(:success)
       expect(response).to render_template(:terminate_selection)
@@ -319,7 +319,7 @@ RSpec.describe Insured::GroupSelectionController, :type => :controller, dbclean:
   context "POST terminate" do
 
     before do
-      sign_in
+      sign_in user
       request.env["HTTP_REFERER"] = terminate_confirm_insured_group_selections_path(person_id: person.id, hbx_enrollment_id: hbx_enrollment.id)
       allow(HbxEnrollment).to receive(:find).and_return(hbx_enrollment)
     end
@@ -422,6 +422,14 @@ RSpec.describe Insured::GroupSelectionController, :type => :controller, dbclean:
       let(:family1) { person1.primary_family }
       let(:family_member_ids) {{"0" => family1.family_members.first.id}}
       let!(:new_household) {family1.households.where(:id => {"$ne" => family.households.first.id.to_s}).first}
+      let!(:family1_enrollment) do
+        enrollment = FactoryBot.create(:hbx_enrollment, household: family1.active_household,
+                                                        sponsored_benefit_package_id: initial_application.benefit_packages.first.id)
+        enrollment.hbx_enrollment_members.build(applicant_id: family1.primary_family_member.id, is_subscriber: true,
+                                                coverage_start_on: "2018-10-23 19:32:05 UTC", eligibility_date: "2018-10-23 19:32:05 UTC")
+        enrollment.save
+        enrollment
+      end
       let(:start_on) { TimeKeeper.date_of_record }
 
       let(:qle) do
@@ -448,14 +456,14 @@ RSpec.describe Insured::GroupSelectionController, :type => :controller, dbclean:
           :employee_role_id => person1.employee_roles.first.id,
           :market_kind => "shop",
           :change_plan => "change_plan",
-          :hbx_enrollment_id => hbx_enrollment.id,
+          :hbx_enrollment_id => family1_enrollment.id,
           :family_member_ids => family_member_ids,
           :enrollment_kind => 'special_enrollment',
-          :coverage_kind => hbx_enrollment.coverage_kind}
+          :coverage_kind => family1_enrollment.coverage_kind}
       end
 
       it "should create an hbx enrollment" do
-        sign_in user
+        sign_in FactoryBot.create(:user, person: person1)
         post :create, params: params
         expect(assigns(:change_plan)).to eq "change_by_qle"
       end
@@ -465,7 +473,6 @@ RSpec.describe Insured::GroupSelectionController, :type => :controller, dbclean:
       let(:existing_product) { ::BenefitMarkets::Products::Product.new(:id => existing_product_id) }
       let(:old_hbx) { HbxEnrollment.new(:sponsored_benefit_package_id => sponsored_benefit_package_id, :sponsored_benefit_id => sponsored_benefit_id, :product => existing_product) }
       before :each do
-        user = FactoryBot.create(:user, person: FactoryBot.create(:person))
         sign_in user
         allow(hbx_enrollments).to receive(:show_enrollments_sans_canceled).and_return []
         allow(hbx_enrollments).to receive(:build).and_return(hbx_enrollment)
@@ -536,6 +543,7 @@ RSpec.describe Insured::GroupSelectionController, :type => :controller, dbclean:
     end
 
     it "should render group selection page if without family_member_ids" do
+      sign_in user
       post :create, params: {person_id: person.id, employee_role_id: employee_role.id}
       expect(response).to have_http_status(:redirect)
       expect(flash[:error]).to eq 'You must select at least one Eligible applicant to enroll in the healthcare plan'
@@ -580,6 +588,111 @@ RSpec.describe Insured::GroupSelectionController, :type => :controller, dbclean:
       sign_in user
       get :new,params: { person_id: person.id, employee_role_id: person.employee_roles.first.id, change_plan: 'change_plan', hbx_enrollment_id: hbx_enrollment.id}
       expect(assigns(:change_plan)).to eq 'change_by_qle'
+    end
+  end
+
+  context "when the request names a family the user may not act on" do
+    let(:other_person) { FactoryBot.create(:person, :with_family, :with_employee_role) }
+    let(:other_family) { other_person.primary_family }
+    let!(:other_enrollment) do
+      FactoryBot.create(:hbx_enrollment, household: other_family.active_household, aasm_state: "coverage_selected",
+                                         sponsored_benefit_package_id: initial_application.benefit_packages.first.id)
+    end
+
+    before do
+      sign_in user
+      request.env["HTTP_REFERER"] = family_account_path
+    end
+
+    it "does not show the shopping page for another person" do
+      get :new, params: { person_id: other_person.id, employee_role_id: other_person.employee_roles.first.id }
+      expect(response).to redirect_to(family_account_path)
+      expect(flash[:error]).to match(/Access not allowed/)
+    end
+
+    it "does not list another family's enrollments to end" do
+      get :terminate_selection, params: { person_id: other_person.id }
+      expect(response).to redirect_to(family_account_path)
+      expect(assigns(:hbx_enrollments)).to be_nil
+    end
+
+    it "does not create an enrollment in another person's family" do
+      expect do
+        post :create, params: { person_id: other_person.id, employee_role_id: other_person.employee_roles.first.id,
+                                family_member_ids: { "0" => other_family.primary_family_member.id } }
+      end.not_to change(HbxEnrollment, :count)
+      expect(flash[:error]).to match(/Access not allowed/)
+    end
+
+    it "does not attach the user's broker agency to another person's family" do
+      expect_any_instance_of(Family).not_to receive(:hire_broker_agency)
+      post :create, params: { person_id: other_person.id, employee_role_id: other_person.employee_roles.first.id,
+                              family_member_ids: { "0" => other_family.primary_family_member.id } }
+    end
+
+    it "does not shop against an enrollment from another family" do
+      expect do
+        post :create, params: { person_id: person.id, employee_role_id: employee_role.id, change_plan: "change",
+                                family_member_ids: { "0" => family.primary_family_member.id }, hbx_enrollment_id: other_enrollment.id }
+      end.not_to change(HbxEnrollment, :count)
+      expect(flash[:error]).to match(/Access not allowed/)
+    end
+
+    it "does not end another family's coverage" do
+      post :terminate, params: { term_date: TimeKeeper.date_of_record.strftime('%Y-%m-%d'), hbx_enrollment_id: other_enrollment.id }
+      other_enrollment.reload
+      expect(other_enrollment.termination_submitted_on).to be_nil
+      expect(other_enrollment.aasm_state).to eq "coverage_selected"
+      expect(flash[:error]).to match(/Access not allowed/)
+    end
+
+    it "does not end coverage for an enrollment with no family" do
+      allow(HbxEnrollment).to receive(:find).and_return(other_enrollment)
+      allow(other_enrollment).to receive(:family).and_return(nil)
+      expect(other_enrollment).not_to receive(:terminate_benefit)
+      post :terminate, params: { term_date: TimeKeeper.date_of_record.strftime('%Y-%m-%d'), hbx_enrollment_id: other_enrollment.id }
+      expect(flash[:error]).to eq("Access not allowed for family_policy.manage_family?, (Pundit policy)")
+    end
+  end
+
+  context "when an admin or the family's broker acts for the employee" do
+    let(:admin_person) { FactoryBot.create(:person, :with_hbx_staff_role) }
+    let(:admin_user) { FactoryBot.create(:user, :with_hbx_staff_role, person: admin_person) }
+    let(:permission) { FactoryBot.create(:permission, :super_admin) }
+    let(:broker_agency_profile) { FactoryBot.create(:benefit_sponsors_organizations_broker_agency_profile, market_kind: 'shop') }
+    let(:broker_role) { FactoryBot.create(:broker_role, aasm_state: 'active', benefit_sponsors_broker_agency_profile_id: broker_agency_profile.id) }
+    let(:broker_user) { FactoryBot.create(:user, person: broker_role.person) }
+
+    before do
+      admin_person.hbx_staff_role.update_attributes(permission_id: permission.id)
+    end
+
+    it "lets an admin open the employee's shopping page" do
+      sign_in admin_user
+      get :new, params: { person_id: person.id, employee_role_id: employee_role.id }
+      expect(response).to have_http_status(:success)
+    end
+
+    it "lets an admin end the employee's coverage" do
+      sign_in admin_user
+      allow(HbxEnrollment).to receive(:find).and_return(hbx_enrollment)
+      allow(hbx_enrollment).to receive(:may_terminate_coverage?).and_return(true)
+      expect(hbx_enrollment).to receive(:terminate_benefit)
+      post :terminate, params: { term_date: TimeKeeper.date_of_record.strftime('%Y-%m-%d'), hbx_enrollment_id: hbx_enrollment.id }
+      expect(response).to redirect_to(family_account_path)
+    end
+
+    it "lets the employer's broker open the employee's shopping page" do
+      abc_profile.active_benefit_sponsorship.broker_agency_accounts << BenefitSponsors::Accounts::BrokerAgencyAccount.new(
+        benefit_sponsors_broker_agency_profile_id: broker_agency_profile.id,
+        writing_agent_id: broker_role.id,
+        start_on: TimeKeeper.date_of_record,
+        is_active: true
+      )
+      session[:person_id] = person.id.to_s
+      sign_in broker_user
+      get :new, params: { person_id: person.id, employee_role_id: employee_role.id }
+      expect(response).to have_http_status(:success)
     end
   end
 end

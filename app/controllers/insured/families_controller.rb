@@ -187,7 +187,8 @@ class Insured::FamiliesController < FamiliesController
     else
       @enrollment = @family.active_household.hbx_enrollments.active.last if @family.present?
     end
-    @family ||= @enrollment&.family
+    # authorize the family that owns the enrollment being shown
+    @family = @enrollment&.family || @family
     authorize @family, :purchase?
 
     if @enrollment.present?

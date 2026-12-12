@@ -5,6 +5,7 @@ module Insured
 
     before_action :set_current_person_required, :only => [:receipt, :thankyou, :waive, :continuous_show, :checkout]
     before_action :set_hbx_enrollment, :only => [:continuous_show, :thankyou, :checkout, :receipt, :waiver_checkout, :waiver_thankyou]
+    before_action :authorize_requested_enrollments, :only => [:continuous_show, :thankyou, :checkout, :receipt, :waiver_checkout]
 
     # rubocop:disable Metrics/CyclomaticComplexity
     def continuous_show
@@ -83,6 +84,8 @@ module Insured
       @waiver_context = {}
       if params['waiver_context'].present?
         params['waiver_context'].each do |k, v|
+          next if v.is_a?(ActionController::Parameters) == false
+
           context = Organizers::WaiveEnrollment.call(hbx_enrollment_id: v[:enrollment_id], waiver_reason: v[:waiver_reason])
           @waiver_context[k] = { waiver_status: context.waiver_enrollment.inactive?, waiver_enrollment: context.waiver_enrollment }
         end
@@ -177,7 +180,7 @@ module Insured
       hbx_enrollment = @health_enrollment || @dental_enrollment
       return nil if hbx_enrollment.nil?
 
-      authorize hbx_enrollment, :waiver_receipt?
+      [@health_enrollment, @dental_enrollment].compact.each { |enrollment| authorize enrollment, :waiver_receipt? }
     end
 
     def waive
@@ -305,11 +308,42 @@ module Insured
       set_current_person(required: true)
     end
 
+    # These actions act on, or show, every enrollment id in the request (health, dental, cart,
+    # waiver_context and waiver_attrs), so each one is authorized, not only the one set_hbx_enrollment keeps.
+    def authorize_requested_enrollments
+      requested_enrollment_ids.each do |enrollment_id|
+        authorize requested_enrollment(enrollment_id), :"#{action_name}?"
+      end
+    end
+
+    # Loads each enrollment once per request, for set_hbx_enrollment and the checks above.
+    def requested_enrollment(enrollment_id)
+      @requested_enrollments ||= {}
+      @requested_enrollments[enrollment_id.to_s] ||= HbxEnrollment.find(enrollment_id)
+    end
+
+    def requested_enrollment_ids
+      ids = enrollment_ids_in(params, [:enrollment_id], kinds: %w[health dental])
+      ids += enrollment_ids_in(params[:cart], [:id], kinds: %w[health dental])
+      ids += enrollment_ids_in(params[:waiver_context], [:enrollment_id, :waiver_enrollment])
+      ids += enrollment_ids_in(params[:waiver_attrs], [:enrollment_id])
+      ids.compact_blank.map(&:to_s).uniq
+    end
+
+    # Reads the given keys from each nested entry of a params group (all entries, or only the given kinds).
+    # Entries that are not nested params, such as a plain string, are skipped.
+    def enrollment_ids_in(group, keys, kinds: nil)
+      return [] if group.is_a?(ActionController::Parameters) == false
+
+      entries = kinds.present? ? kinds.map { |kind| group[kind] } : group.values
+      entries.grep(ActionController::Parameters).flat_map { |entry| keys.map { |key| entry[key] } }
+    end
+
     def set_hbx_enrollment
-      @hbx_enrollment = HbxEnrollment.find(params[:health][:enrollment_id]) if params[:health]
-      @hbx_enrollment = HbxEnrollment.find(params[:cart][:health][:id]) if params[:cart] && params[:cart][:health]
-      @hbx_enrollment = HbxEnrollment.find(params[:dental][:enrollment_id]) if params[:dental]
-      @hbx_enrollment = HbxEnrollment.find(params[:cart][:dental][:id]) if params[:cart] && params[:cart][:dental]
+      @hbx_enrollment = requested_enrollment(params[:health][:enrollment_id]) if params[:health]
+      @hbx_enrollment = requested_enrollment(params[:cart][:health][:id]) if params[:cart] && params[:cart][:health]
+      @hbx_enrollment = requested_enrollment(params[:dental][:enrollment_id]) if params[:dental]
+      @hbx_enrollment = requested_enrollment(params[:cart][:dental][:id]) if params[:cart] && params[:cart][:dental]
     end
 
     def sanatize_params(param)

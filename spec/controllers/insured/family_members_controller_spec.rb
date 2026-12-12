@@ -285,6 +285,25 @@ RSpec.describe Insured::FamilyMembersController, dbclean: :after_each do
     end
   end
 
+  describe "POST create for a family the user may not act on" do
+    let(:other_family) { FactoryBot.create(:family, :with_primary_family_member) }
+
+    before do
+      sign_in(user)
+      request.env["HTTP_REFERER"] = "/insured/family_members"
+      allow(controller).to receive(:authorize).and_call_original
+      allow(controller).to receive(:authorize).with(test_family, :create?).and_return(true)
+    end
+
+    it "does not add the dependent to the family named in the request" do
+      expect(Forms::FamilyMember).not_to receive(:new)
+      expect do
+        post :create, params: { dependent: { family_id: other_family.id, first_name: "dependent", last_name: "test", relationship: "child" } }
+      end.not_to(change { other_family.reload.family_members.count })
+      expect(flash[:error]).to eq("Access not allowed for family_policy.create?, (Pundit policy)")
+    end
+  end
+
   describe "DELETE destroy" do
     let(:dependent) { double }
     let(:dependent_id) { "234dlfjadsklfj" }
